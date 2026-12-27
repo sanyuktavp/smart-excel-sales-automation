@@ -6,12 +6,9 @@ import pandas as pd
 from openpyxl.styles import (
     Font,
     PatternFill,
-    Alignment,
-    Border,
-    Side
+    Alignment
 )
 from openpyxl.chart import BarChart, LineChart, Reference
-from openpyxl.chart.label import DataLabelList
 from openpyxl.utils import get_column_letter
 
 
@@ -26,6 +23,7 @@ WHITE = "FFFFFF"
 GREEN = "70AD47"
 LIGHT_GREY = "F2F2F2"
 DARK_GREY = "404040"
+RED = "C00000"
 
 
 # --------------------------------------------------
@@ -81,14 +79,9 @@ def format_worksheet(worksheet):
         ].width = min(max_length + 4, 35)
 
     # Format revenue and price columns
-    for row in worksheet.iter_rows(
-        min_row=2
-    ):
+    for row in worksheet.iter_rows(min_row=2):
 
         for cell in row:
-
-            if cell.column == 1:
-                continue
 
             header = worksheet.cell(
                 row=1,
@@ -114,19 +107,20 @@ def create_kpi_card(
     end_col,
     title,
     value,
+    start_row=4,
     number_format="General"
 ):
 
     # KPI heading
     worksheet.merge_cells(
-        start_row=4,
+        start_row=start_row,
         start_column=start_col,
-        end_row=4,
+        end_row=start_row,
         end_column=end_col
     )
 
     heading = worksheet.cell(
-        row=4,
+        row=start_row,
         column=start_col
     )
 
@@ -150,14 +144,14 @@ def create_kpi_card(
 
     # KPI value
     worksheet.merge_cells(
-        start_row=5,
+        start_row=start_row + 1,
         start_column=start_col,
-        end_row=6,
+        end_row=start_row + 2,
         end_column=end_col
     )
 
     value_cell = worksheet.cell(
-        row=5,
+        row=start_row + 1,
         column=start_col
     )
 
@@ -191,7 +185,10 @@ def create_dashboard(
     total_revenue,
     total_orders,
     total_quantity,
-    top_product
+    top_product,
+    accepted_records,
+    rejected_records,
+    total_records
 ):
 
     dashboard = workbook.create_sheet(
@@ -200,10 +197,9 @@ def create_dashboard(
     )
 
     dashboard.sheet_view.showGridLines = False
-    dashboard.sheet_view.showPageBreaks = False
 
     # Set column widths
-    for column in range(1, 16):
+    for column in range(1, 15):
 
         dashboard.column_dimensions[
             get_column_letter(column)
@@ -251,12 +247,16 @@ def create_dashboard(
         horizontal="center"
     )
 
-    # KPI cards
+    # ----------------------------------------------
+    # EXISTING KPI CARDS
+    # ----------------------------------------------
+
     create_kpi_card(
         dashboard,
         1, 3,
         "TOTAL REVENUE",
         total_revenue,
+        4,
         '₹#,##0.00'
     )
 
@@ -265,6 +265,7 @@ def create_dashboard(
         4, 6,
         "TOTAL ORDERS",
         total_orders,
+        4,
         '#,##0'
     )
 
@@ -273,6 +274,7 @@ def create_dashboard(
         7, 9,
         "QUANTITY SOLD",
         total_quantity,
+        4,
         '#,##0'
     )
 
@@ -280,12 +282,46 @@ def create_dashboard(
         dashboard,
         10, 14,
         "TOP PRODUCT",
-        top_product
+        top_product,
+        4
     )
 
-    dashboard.row_dimensions[4].height = 25
-    dashboard.row_dimensions[5].height = 30
-    dashboard.row_dimensions[6].height = 30
+    # ----------------------------------------------
+    # NEW DATA QUALITY KPI CARDS
+    # ----------------------------------------------
+
+    data_quality = (
+        accepted_records / total_records * 100
+        if total_records > 0
+        else 0
+    )
+
+    create_kpi_card(
+        dashboard,
+        1, 4,
+        "ACCEPTED RECORDS",
+        accepted_records,
+        8,
+        '#,##0'
+    )
+
+    create_kpi_card(
+        dashboard,
+        5, 9,
+        "REJECTED RECORDS",
+        rejected_records,
+        8,
+        '#,##0'
+    )
+
+    create_kpi_card(
+        dashboard,
+        10, 14,
+        "DATA QUALITY",
+        data_quality / 100,
+        8,
+        '0.0%'
+    )
 
     # --------------------------------------------------
     # MONTHLY REVENUE LINE CHART
@@ -330,7 +366,7 @@ def create_dashboard(
 
     dashboard.add_chart(
         monthly_chart,
-        "A9"
+        "A13"
     )
 
     # --------------------------------------------------
@@ -377,7 +413,7 @@ def create_dashboard(
 
     dashboard.add_chart(
         region_chart,
-        "H9"
+        "H13"
     )
 
     # --------------------------------------------------
@@ -424,23 +460,23 @@ def create_dashboard(
 
     dashboard.add_chart(
         product_chart,
-        "H25"
+        "H29"
     )
 
     # Dashboard footer
-    dashboard.merge_cells("H25:N25")
+    dashboard.merge_cells("A48:N48")
 
-    dashboard["H25"] = (
+    dashboard["A48"] = (
         "Generated automatically by Smart Excel Sales Automation System"
     )
 
-    dashboard["H25"].font = Font(
+    dashboard["A48"].font = Font(
         italic=True,
         color=DARK_GREY,
         size=10
     )
 
-    dashboard["H25"].alignment = Alignment(
+    dashboard["A48"].alignment = Alignment(
         horizontal="center",
         vertical="center",
         wrap_text=True
@@ -456,14 +492,18 @@ def create_dashboard(
 # --------------------------------------------------
 
 def generate_report(
-    df: pd.DataFrame,
+    clean_data: pd.DataFrame,
+    rejected_data: pd.DataFrame,
     output_folder: str
 ):
 
-    if df.empty:
+    if clean_data.empty:
         raise ValueError(
             "Cannot generate report from empty sales data."
         )
+
+    clean_data = clean_data.copy()
+    rejected_data = rejected_data.copy()
 
     output_path = Path(output_folder)
 
@@ -477,18 +517,35 @@ def generate_report(
     )
 
     # --------------------------------------------------
+    # DATA QUALITY METRICS
+    # --------------------------------------------------
+
+    accepted_records = len(clean_data)
+    rejected_records = len(rejected_data)
+
+    total_records = (
+        accepted_records + rejected_records
+    )
+
+    data_quality = (
+        accepted_records / total_records * 100
+        if total_records > 0
+        else 0
+    )
+
+    # --------------------------------------------------
     # BUSINESS METRICS
     # --------------------------------------------------
 
-    total_revenue = df["revenue"].sum()
+    total_revenue = clean_data["revenue"].sum()
 
-    total_orders = df["order_id"].nunique()
+    total_orders = clean_data["order_id"].nunique()
 
-    total_quantity = df["quantity"].sum()
+    total_quantity = clean_data["quantity"].sum()
 
     # Product summary
     product_summary = (
-        df.groupby("product", as_index=False)
+        clean_data.groupby("product", as_index=False)
         .agg(
             total_quantity=("quantity", "sum"),
             total_revenue=("revenue", "sum")
@@ -499,19 +556,30 @@ def generate_report(
         )
     )
 
-    total_products = df["product"].nunique()
+    total_products = clean_data["product"].nunique()
 
     top_product = product_summary.iloc[0]["product"]
 
-    # Overall summary
+    # --------------------------------------------------
+    # OVERALL SUMMARY
+    # --------------------------------------------------
+
     summary = pd.DataFrame({
         "Metric": [
+            "Total Records",
+            "Accepted Records",
+            "Rejected Records",
+            "Data Quality %",
             "Total Revenue",
             "Total Orders",
             "Total Quantity Sold",
             "Unique Products"
         ],
         "Value": [
+            total_records,
+            accepted_records,
+            rejected_records,
+            round(data_quality, 2),
             total_revenue,
             total_orders,
             total_quantity,
@@ -519,9 +587,12 @@ def generate_report(
         ]
     })
 
-    # Region summary
+    # --------------------------------------------------
+    # REGION SUMMARY
+    # --------------------------------------------------
+
     region_summary = (
-        df.groupby("region", as_index=False)
+        clean_data.groupby("region", as_index=False)
         .agg(
             total_orders=("order_id", "nunique"),
             total_revenue=("revenue", "sum")
@@ -532,9 +603,12 @@ def generate_report(
         )
     )
 
-    # Monthly summary
+    # --------------------------------------------------
+    # MONTHLY SUMMARY
+    # --------------------------------------------------
+
     monthly_summary = (
-        df.groupby("month", as_index=False)
+        clean_data.groupby("month", as_index=False)
         .agg(
             total_orders=("order_id", "nunique"),
             total_revenue=("revenue", "sum")
@@ -551,13 +625,14 @@ def generate_report(
         engine="openpyxl"
     ) as writer:
 
+        # Existing sheets
         summary.to_excel(
             writer,
             sheet_name="Summary",
             index=False
         )
 
-        df.to_excel(
+        clean_data.to_excel(
             writer,
             sheet_name="Cleaned Sales",
             index=False
@@ -581,24 +656,86 @@ def generate_report(
             index=False
         )
 
+        # New rejected records sheet
+        if rejected_data.empty:
+
+            rejected_columns = [
+                "order_id",
+                "order_date",
+                "product",
+                "region",
+                "quantity",
+                "unit_price",
+                "rejection_reason"
+            ]
+
+            rejected_data = pd.DataFrame(
+                columns=rejected_columns
+            )
+
+        rejected_data.to_excel(
+            writer,
+            sheet_name="Rejected Records",
+            index=False
+        )
+
         workbook = writer.book
 
-        # Format existing worksheets
+        # Format worksheets
         for worksheet in workbook.worksheets:
 
             format_worksheet(worksheet)
 
-        # Add actual dashboard
+        # Highlight rejection reasons
+        rejected_sheet = workbook["Rejected Records"]
+
+        if "rejection_reason" in rejected_data.columns:
+
+            reason_column = (
+                rejected_data.columns.get_loc(
+                    "rejection_reason"
+                ) + 1
+            )
+
+            for row in range(
+                2,
+                rejected_sheet.max_row + 1
+            ):
+
+                rejected_sheet.cell(
+                    row=row,
+                    column=reason_column
+                ).font = Font(
+                    color=RED,
+                    bold=True
+                )
+
+        # Format data quality percentage in Summary
+        summary_sheet = workbook["Summary"]
+
+        for row in range(2, summary_sheet.max_row + 1):
+
+            if summary_sheet.cell(row, 1).value == "Data Quality %":
+
+                summary_sheet.cell(
+                    row,
+                    2
+                ).number_format = '0.00"%"'
+
+        # Add dashboard
         create_dashboard(
             workbook,
             total_revenue,
             total_orders,
             total_quantity,
-            top_product
+            top_product,
+            accepted_records,
+            rejected_records,
+            total_records
         )
 
     print(
         f"Dashboard and report generated successfully: {report_file}"
     )
 
-    return report_file
+    return str(report_file)
